@@ -13,7 +13,7 @@ import ShareIcon from '@mui/icons-material/Share';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useSnackbar } from '../contexts/SnackbarContext';
 import { T } from '../terms';
-import { SHARE_PREFS_KEY, getTodayReviewed, groupByCategory, buildShareText, copyText, verseMarks } from '../utils/shareToday';
+import { SHARE_PREFS_KEY, SHARE_ORDERS, getTodayReviewed, groupForShare, buildShareText, copyText, verseMarks } from '../utils/shareToday';
 
 const loadPrefs = () => {
   try { return JSON.parse(localStorage.getItem(SHARE_PREFS_KEY)) || {}; } catch (e) { return {}; }
@@ -27,7 +27,8 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const { showSnackbar } = useSnackbar();
 
-  const groups = useMemo(() => (open ? groupByCategory(getTodayReviewed(verses)) : []), [open, verses]);
+  const [order, setOrder] = useState(() => (SHARE_ORDERS.includes(loadPrefs().order) ? loadPrefs().order : 'category'));
+  const groups = useMemo(() => (open ? groupForShare(getTodayReviewed(verses), order) : []), [open, verses, order]);
   const allIds = useMemo(() => groups.flatMap(g => g.verses.map(v => v.id)), [groups]);
 
   const [selected, setSelected] = useState(() => new Set());
@@ -40,13 +41,19 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
   useEffect(() => {
     if (!open) return;
     setSelected(new Set(allIds));
-    setOpenGroups(allIds.length <= 15 ? new Set(groups.map(g => g.name)) : new Set());
     setShowPreview(false);
     // 열 때만 초기화 — 열려 있는 동안 verses 가 바뀌어도 고른 것을 지우지 않는다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  useEffect(() => { savePrefs({ format, withTitle }); }, [format, withTitle]);
+  // 구절이 적으면 묶음을 펼쳐 둔다 — 보내는 순서를 바꾸면 묶음이 달라지므로 다시
+  useEffect(() => {
+    if (!open) return;
+    setOpenGroups(allIds.length <= 15 ? new Set(groups.map(g => g.key)) : new Set());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, order]);
+
+  useEffect(() => { savePrefs({ format, withTitle, order }); }, [format, withTitle, order]);
 
   const text = useMemo(() => buildShareText(groups, selected, { format, withTitle }), [groups, selected, format, withTitle]);
   const selectedCount = allIds.filter(id => selected.has(id)).length;
@@ -57,9 +64,9 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
     ids.forEach(id => (on ? next.add(id) : next.delete(id)));
     return next;
   });
-  const toggleGroupOpen = (name) => setOpenGroups(prev => {
+  const toggleGroupOpen = (key) => setOpenGroups(prev => {
     const next = new Set(prev);
-    next.has(name) ? next.delete(name) : next.add(name);
+    next.has(key) ? next.delete(key) : next.add(key);
     return next;
   });
 
@@ -117,6 +124,12 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
               label={<Typography variant="body2">제목도 넣기</Typography>}
             />
 
+            <Typography variant="subtitle2" color="text.secondary" sx={{ mt: 1, mb: 0.75 }}>보내는 순서</Typography>
+            <ToggleButtonGroup value={order} exclusive fullWidth size="small" onChange={(_e, v) => { if (v) setOrder(v); }}>
+              <ToggleButton value="category">{T.cat}순</ToggleButton>
+              <ToggleButton value="mark">{T.newShort} → {T.recentShort} → 나머지</ToggleButton>
+            </ToggleButtonGroup>
+
             <Box sx={{ mt: 1.5, mb: 0.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid', borderColor: 'divider' }}>
               <FormControlLabel
                 control={<Checkbox checked={allOn} indeterminate={someOn} onChange={(e) => toggleIds(allIds, e.target.checked)} />}
@@ -128,9 +141,9 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
             {groups.map(g => {
               const ids = g.verses.map(v => v.id);
               const on = ids.filter(id => selected.has(id)).length;
-              const isOpen = openGroups.has(g.name);
+              const isOpen = openGroups.has(g.key);
               return (
-                <Box key={g.name} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Box key={g.key} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center' }}>
                     <Checkbox
                       checked={on === ids.length}
@@ -139,7 +152,7 @@ const ShareTodayDialog = ({ open, onClose, verses }) => {
                       inputProps={{ 'aria-label': `${g.name} 전체` }}
                     />
                     <Box
-                      onClick={() => toggleGroupOpen(g.name)}
+                      onClick={() => toggleGroupOpen(g.key)}
                       sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', cursor: 'pointer', py: 1 }}
                     >
                       <Typography sx={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</Typography>

@@ -27,6 +27,23 @@ export const groupByCategory = (verses) => {
   return groups;
 };
 
+// 보내는 순서(#461) — 'category' = 카테고리별 묶음(종전) / 'mark' = 뉴구절 묶음 → 최근구절 묶음 → 나머지는 카테고리별.
+// 뉴이면서 최근인 구절은 뉴 묶음에만. 묶음 안은 번호순. key 는 화면 목록용(카테고리 이름과 안 겹치게)
+export const SHARE_ORDERS = ['category', 'mark'];
+export const groupForShare = (verses, order = 'category') => {
+  const withKey = (gs) => gs.map(g => ({ ...g, key: `cat:${g.name}` }));
+  if (order !== 'mark') return withKey(groupByCategory(verses));
+  const byNum = [...verses].sort((a, b) => (a.번호 ?? Infinity) - (b.번호 ?? Infinity));
+  const news = byNum.filter(v => v.뉴구절여부);
+  const recents = byNum.filter(v => !v.뉴구절여부 && v.최근구절여부);
+  const rest = verses.filter(v => !v.뉴구절여부 && !v.최근구절여부);
+  return [
+    ...(news.length ? [{ key: 'mark:new', name: T.newV, verses: news }] : []),
+    ...(recents.length ? [{ key: 'mark:recent', name: T.recent, verses: recents }] : []),
+    ...withKey(groupByCategory(rest)),
+  ];
+};
+
 // 뉴구절·최근구절 표시(#349) — 보내는 글·고르는 목록 공통. 기본판 「뉴」, 등불판 「새」
 export const verseMarks = (v) => [v.뉴구절여부 && T.newShort, v.최근구절여부 && T.recentShort].filter(Boolean);
 const marksText = (v) => verseMarks(v).map(m => ` [${m}]`).join('');
@@ -46,7 +63,8 @@ export const buildShareText = (groups, selectedIds, { format = 'full', withTitle
     [T.newShort, all.filter(v => v.뉴구절여부).length],
     [T.recentShort, all.filter(v => v.최근구절여부).length],
   ].filter(([, c]) => c).map(([m, c]) => ` · ${m} ${c}`).join('');
-  const head = `${todayMD()} 오늘 복습 ${total}구절 (${picked.map(g => `${g.name} ${g.verses.length}`).join(' · ')})${markCounts}`;
+  // 머리줄은 보내는 순서와 상관없이 카테고리별 수(#461)
+  const head = `${todayMD()} 오늘 복습 ${total}구절 (${groupByCategory(all).map(g => `${g.name} ${g.verses.length}`).join(' · ')})${markCounts}`;
   const titleOf = v => (withTitle && v.제목 ? ` ${v.제목}` : '');
   const lines = [head];
   let n = 0;
