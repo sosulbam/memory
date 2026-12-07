@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { loadDataFromLocal, saveDataToLocal } from '../api/localStorageApi';
 import {
   VERSES_DATA_KEY,
@@ -10,6 +10,7 @@ import {
 import { getKSTDateString } from '../utils/dateUtils';
 import { IS_LAMP, PUBLIC_URL } from '../edition';
 import { applyVerseFixes } from '../utils/verseFixes';
+import { TURN_UNDO_LOG } from '../utils/reviewActions';
 
 export const useVerseData = () => {
   const [isLoading, setIsLoading] = useState(true);
@@ -18,20 +19,14 @@ export const useVerseData = () => {
   const [reviewStatusData, setReviewStatusData] = useState({});
   const [tagsData, setTagsData] = useState({});
   const [turnScheduleData, setTurnScheduleData] = useState({});
-  const [originalVerses, setOriginalVerses] = useState([]);
   const [reviewLogData, setReviewLogData] = useState({});
 
-  useEffect(() => {
-    if (rawVerses.length > 0) {
-      // --- [수정] '암송시작일'이 rawVerses에 있으므로, reviewStatusData와 합칠 때 덮어쓰지 않도록 함 ---
-      const enriched = rawVerses.map(v => ({ 
-          ...v, // v에 '암송시작일' 포함
-          ...(reviewStatusData[v.id] || {}) 
-      }));
-      setOriginalVerses(enriched);
-    } else {
-      setOriginalVerses([]);
-    }
+  // 구절 + 복습 상태 — 같은 렌더에서 바로 합친다(2026-12-08). 전엔 이펙트로 한 박자 늦게 합쳐서,
+  // 상태와 목표 차수를 함께 바꾸면(오늘 되돌리기) 새 차수 + 옛 상태로 한 번 렌더돼 「완주 → 다음 차수」가 잘못 돌았다
+  const originalVerses = useMemo(() => {
+    if (rawVerses.length === 0) return [];
+    // '암송시작일'이 rawVerses에 있으므로, reviewStatusData와 합칠 때 덮어쓰지 않도록 함
+    return rawVerses.map(v => ({ ...v, ...(reviewStatusData[v.id] || {}) }));
   }, [rawVerses, reviewStatusData]);
 
   const loadData = useCallback(async () => {
@@ -212,6 +207,46 @@ export const useVerseData = () => {
     [reviewStatusData, rawVerses]
   );
   
+  // 「오늘 차수 복습 되돌리기」(2026-12-08): 오늘(KST) 차수 완료로 넘긴 구절만 그 전 상태로, 통계도 그만큼 뺀다.
+  // 반환: { verses: 되돌린 구절 수, minTurn: { 모드: 되돌린 가장 낮은 차수 } } — 목표 차수는 부르는 쪽(App)이 맞춘다
+  const undoTodayTurns = useCallback(() => {
+    const today = getKSTDateString();
+    const newStatusData = JSON.parse(JSON.stringify(reviewStatusData));
+    const minus = {};
+    const minTurn = {};
+    let count = 0;
+    Object.keys(newStatusData).forEach((id) => {
+      const st = newStatusData[id];
+      const undo = st && st.turnUndo;
+      if (!undo || typeof undo !== 'object') return;
+      let hit = false;
+      Object.keys(TURN_UNDO_LOG).forEach((mode) => {
+        const r = undo[mode];
+        if (!r || r.d !== today || !r.p) return;
+        Object.assign(st, r.p);
+        const cat = TURN_UNDO_LOG[mode];
+        minus[cat] = (minus[cat] || 0) + (r.n || 1);
+        if (r.t) minTurn[mode] = Math.min(minTurn[mode] || Infinity, r.t);
+        delete undo[mode];
+        hit = true;
+      });
+      if (hit) count += 1;
+    });
+    if (count === 0) return { verses: 0, minTurn };
+
+    saveDataToLocal(REVIEW_STATUS_KEY, newStatusData);
+    setReviewStatusData(newStatusData);
+
+    const log = loadDataFromLocal(REVIEW_LOG_KEY) || {};
+    if (log[today] && typeof log[today] === 'object') {
+      Object.keys(minus).forEach((cat) => { log[today][cat] = Math.max(0, (log[today][cat] || 0) - minus[cat]); });
+      log[today].total = Object.keys(log[today]).reduce((sum, key) => key !== 'total' ? sum + (log[today][key] || 0) : sum, 0);
+      saveDataToLocal(REVIEW_LOG_KEY, log);
+      setReviewLogData(log);
+    }
+    return { verses: count, minTurn };
+  }, [reviewStatusData]);
+
   return {
     isLoading,
     originalVerses,
@@ -224,5 +259,6 @@ export const useVerseData = () => {
     updateTags,
     loadData,
     resetReviewStatus,
+    undoTodayTurns,
   };
 };

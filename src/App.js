@@ -14,6 +14,7 @@ import { useDailyNewRecentReset } from './hooks/useDailyNewRecentReset';
 // Components
 import NavDrawer from './components/NavDrawer';
 import ResetDialog from './components/ResetDialog';
+import { TURN_MODE_META } from './utils/reviewActions';
 
 // Pages
 import HomePage from './pages/HomePage';
@@ -65,7 +66,7 @@ const AppLayout = () => {
   // 등불판: 화면을 옮기면 맨 위부터(앞 화면 스크롤 위치가 이어지지 않게)
   useEffect(() => { if (IS_LAMP) window.scrollTo(0, 0); }, [location.pathname]);
   const { settings, setters } = useAppSettings();
-  const { resetReviewStatus } = useContext(DataContext);
+  const { resetReviewStatus, undoTodayTurns } = useContext(DataContext);
   const { showSnackbar } = useSnackbar();
   useDailyNewRecentReset();
 
@@ -88,6 +89,18 @@ const AppLayout = () => {
   };
 
   const handleReset = (type, options) => {
+    if (type === 'undo_today') {
+      // 오늘 차수 복습 되돌리기 — 되돌린 차수가 지금 목표 차수보다 낮으면(완주 뒤 다음 차수로 넘어갔으면) 목표도 그 차수로
+      const res = undoTodayTurns();
+      if (!res.verses) { showSnackbar('오늘 차수 복습으로 넘긴 구절이 없습니다.', 'info'); return; }
+      Object.keys(res.minTurn).forEach((m) => {
+        const meta = TURN_MODE_META[m];
+        if (meta && (settings[meta.key] || 1) > res.minTurn[m]) setters[meta.setter](res.minTurn[m]);
+      });
+      showSnackbar(`오늘 차수 복습한 ${res.verses}구절을 되돌렸습니다. 다시 복습할 수 있습니다.`, 'success');
+      if (IS_LAMP) setTimeout(() => window.dispatchEvent(new Event('lamp-data-reset')), 0);
+      return;
+    }
     resetReviewStatus(type, showSnackbar, options);
     // 등불판: 통계처럼 저장소를 직접 읽는 화면이 바로 새 값을 보이게(R2)
     if (IS_LAMP) setTimeout(() => window.dispatchEvent(new Event('lamp-data-reset')), 0);

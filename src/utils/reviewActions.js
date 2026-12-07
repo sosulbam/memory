@@ -54,7 +54,56 @@ export const buildReviewUpdates = (verse, mode, turns = {}) => {
     default:
       break;
   }
+  if (TURN_UNDO_FIELDS[mode]) {
+    const turn = mode === 'turnBasedNew' ? targetTurnForNew : mode === 'turnBasedRecent' ? targetTurnForRecent : targetTurn;
+    return withTurnUndo(verse, mode, updates, turn);
+  }
   return updates;
+};
+
+// ── 「오늘 차수 복습 되돌리기」(2026-12-08) ──
+// 차수 완료 때 그 전 상태를 구절 복습 상태의 turnUndo[모드] 에 남긴다: { d: KST 날짜, t: 완료한 차수, n: 그날 완료 수, p: 그 전 값 }.
+// 같은 날 같은 모드로 또 완료하면 p 는 그날 처음 것을 그대로 두고 n 만 늘린다 — 되돌리면 「오늘 시작하기 전」으로 간다.
+// 지난 기록(이 필드가 생기기 전 완료)은 날짜가 없어 되돌리지 않는다.
+export const TURN_UNDO_FIELDS = {
+  turnBasedReview: ['maxCompletedTurn', 'currentReviewTurn', '복습날짜'],
+  turnBasedNew: ['maxCompletedTurnForNew', 'currentReviewTurnForNew', '뉴구절복습여부', '복습날짜'],
+  turnBasedRecent: ['maxCompletedTurnForRecent', 'currentReviewTurnForRecent', '최근구절복습여부', '복습날짜'],
+};
+export const TURN_UNDO_LOG = { turnBasedReview: 'general', turnBasedNew: 'new', turnBasedRecent: 'recent' };
+
+export const withTurnUndo = (verse, mode, updates, turn) => {
+  const fields = TURN_UNDO_FIELDS[mode];
+  if (!fields) return updates;
+  const today = getKSTDateString();
+  const all = verse.turnUndo && typeof verse.turnUndo === 'object' ? verse.turnUndo : {};
+  const cur = all[mode];
+  let rec;
+  if (cur && cur.d === today) {
+    rec = { ...cur, t: Math.min(cur.t || turn, turn), n: (cur.n || 1) + 1 };
+  } else {
+    const p = {};
+    fields.forEach((f) => { p[f] = verse[f] === undefined ? null : verse[f]; });
+    rec = { d: today, t: turn, n: 1, p };
+  }
+  return { ...updates, turnUndo: { ...all, [mode]: rec } };
+};
+
+// 오늘(KST) 되돌릴 수 있는 구절 수 — 모드별
+export const countTodayTurnUndo = (verses) => {
+  const today = getKSTDateString();
+  const byMode = {};
+  let total = 0;
+  (verses || []).forEach((v) => {
+    const u = v.turnUndo;
+    if (!u || typeof u !== 'object') return;
+    let hit = false;
+    Object.keys(TURN_UNDO_LOG).forEach((m) => {
+      if (u[m] && u[m].d === today) { byMode[m] = (byMode[m] || 0) + 1; hit = true; }
+    });
+    if (hit) total += 1;
+  });
+  return { total, byMode };
 };
 
 // 차수별 모드 → 설정 키 / 세터 이름 / 사람이 읽는 이름

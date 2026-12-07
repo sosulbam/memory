@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { saveDataToLocal, loadDataFromLocal } from '../api/localStorageApi';
 import { REVIEW_LOG_KEY } from '../constants';
+import { withTurnUndo } from '../utils/reviewActions';
 
 export const useReviewSession = (originalVerses, settings, updateVerseStatus, showSnackbar, dailyProgress) => {
   const { mode, selectedCategories, selectedSubcategories, order, targetTurn, targetTurnForNew, targetTurnForRecent, completedSortOrder } = settings;
@@ -272,7 +273,7 @@ export const useReviewSession = (originalVerses, settings, updateVerseStatus, sh
     const verseToComplete = versesToReview[index];
     const now = new Date();
     const todayStr = `${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}`;
-    const updates = { 복습날짜: todayStr, 미암송여부: false };
+    let updates = { 복습날짜: todayStr, 미암송여부: false };
 
     switch (mode) {
       case 'category':
@@ -310,6 +311,10 @@ export const useReviewSession = (originalVerses, settings, updateVerseStatus, sh
         break;
       default: break;
     }
+    // 차수 완료면 그 전 상태를 남긴다 — 「오늘 차수 복습 되돌리기」용
+    if (mode === 'turnBasedReview') updates = withTurnUndo(verseToComplete, mode, updates, targetTurn);
+    else if (mode === 'turnBasedNew') updates = withTurnUndo(verseToComplete, mode, updates, targetTurnForNew);
+    else if (mode === 'turnBasedRecent') updates = withTurnUndo(verseToComplete, mode, updates, targetTurnForRecent);
 
     // --- 👇 [수정] 스낵바 알림 로직: 모든 알림(50, 75, 100%) 제거 ---
     // (사용자 요청에 따라 모든 진행률 알림을 제거)

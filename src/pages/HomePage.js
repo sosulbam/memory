@@ -202,11 +202,36 @@ const HomePage = () => {
     return Math.max(0, todaysGoal);
   }, [mode, isFocusMode, todaysGoal, sessionTodaysGoal, sessionStats.sessionCompletedCount]);
 
+  // ── 완료 창 「나중에」 기억 (2026-12-08) ──
+  // 완주 판정은 구절이 바뀔 때마다(별 표시·동기화·홈에 다시 들어올 때) 다시 돌아 창이 거듭 떴다.
+  // 「나중에」를 누른 범위(모드·카테고리·소카테고리·차수)는 기기에 남겨 다시 띄우지 않고,
+  // 그 범위에 다시 남은 구절이 생기면(초기화·되돌리기·구절 추가) 지워서 다음 완주 때 한 번 더 묻는다.
+  const DONE_PROMPT_KEY = 'recitation-app-done-prompt-dismissed';
+  const doneScopeKey = (mode === 'category' || mode === 'turnBasedReview')
+    ? [mode, mode === 'turnBasedReview' ? targetTurn : '', (settings.selectedCategories || []).join(','), (settings.selectedSubcategories || []).join(',')].join('|')
+    : null;
+  const readDonePrompt = () => { try { return localStorage.getItem(DONE_PROMPT_KEY) || ''; } catch { return ''; } };
+  const rememberDonePrompt = () => { if (!doneScopeKey) return; try { localStorage.setItem(DONE_PROMPT_KEY, doneScopeKey); } catch { /* 저장 못 하면 이번만 닫힘 */ } };
+  const forgetDonePrompt = () => { try { localStorage.removeItem(DONE_PROMPT_KEY); } catch { /* 무시 */ } };
+  const scopeHasRemaining = useMemo(() => {
+    if (!doneScopeKey || !originalVerses || !originalVerses.length) return false;
+    if (mode === 'turnBasedReview') return getTurnBasedScope(originalVerses, mode, settings).remaining.length > 0;
+    const { selectedCategories, selectedSubcategories } = settings;
+    const inCat = v => (selectedCategories.includes('전체') || selectedCategories.length === 0 || selectedCategories.includes(v.카테고리)) && (selectedSubcategories.includes('전체') || selectedSubcategories.length === 0 || selectedSubcategories.includes(v.소카테고리));
+    return originalVerses.some(v => !v.미암송여부 && inCat(v) && !v.복습여부);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doneScopeKey, originalVerses]);
+  useEffect(() => {
+    if (scopeHasRemaining && readDonePrompt() === doneScopeKey) forgetDonePrompt();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeHasRemaining, doneScopeKey]);
+
   // 완료 다이얼로그 확인:
   //  - 카테고리별: 현재 선택 범위의 복습여부만 초기화 → 같은 범위를 처음부터 다시 (통계 기록은 유지)
   //  - 차수별 복습구절: 기록을 지우지 않고 다음 차수로 진급 (maxCompletedTurn 이력 보존)
   const handleConfirmReset = () => {
     const doneMode = resetConfirm.mode;
+    forgetDonePrompt();
 
     if (doneMode === 'category') {
       const { selectedCategories, selectedSubcategories } = settings;
@@ -220,7 +245,8 @@ const HomePage = () => {
     setResetConfirm({ open: false, mode: null, turn: 0 });
   };
 
-  const handleCancelReset = () => { setResetConfirm({ open: false, mode: null, turn: 0 }); };
+  // 「나중에」(바깥 눌러 닫기 포함) — 같은 범위로는 다시 묻지 않는다
+  const handleCancelReset = () => { rememberDonePrompt(); setResetConfirm({ open: false, mode: null, turn: 0 }); };
 
   // 대시보드에서 직접 다음 차수 시작 (다이얼로그를 닫았거나 이미 완주 상태로 들어온 경우)
   const handleAdvanceTurn = (turnMode) => {
@@ -248,6 +274,7 @@ const HomePage = () => {
     if (mode !== 'category' && mode !== 'turnBasedReview') return;
 
     resetTurnCompletion();
+    if (readDonePrompt() === doneScopeKey) return; // 이 범위는 「나중에」를 눌렀다
     if (USE_PLAN && mode === 'turnBasedReview') {
       // 새 차수는 일정(시작·마감)이 있어야 하므로 「다음 차수 시작 → 설정에서 일정 등록」 대신 문답으로 바로 정한다.
       // 집중모드에서 방금 마친 경우에만 자동으로 연다 — 홈에 들어올 때마다 뜨지 않게(홈은 배너로 묻는다)
@@ -257,7 +284,7 @@ const HomePage = () => {
     // ⚠️ 지연(setTimeout) 없이 즉시 연다. settings/setters는 렌더마다 새 객체라
     //    이 이펙트가 매 렌더 재실행되며, 예약해 둔 타이머는 cleanup에 취소돼 버린다.
     setResetConfirm({ open: true, mode, turn: mode === 'turnBasedReview' ? targetTurn : 0 });
-  }, [isTurnCompleted, mode, targetTurn, targetTurnForNew, targetTurnForRecent, resetTurnCompletion, settings, setters, showSnackbar, isFocusMode, USE_PLAN]);
+  }, [isTurnCompleted, mode, targetTurn, targetTurnForNew, targetTurnForRecent, resetTurnCompletion, settings, setters, showSnackbar, isFocusMode, USE_PLAN, doneScopeKey]);
 
   useEffect(() => {
     if (!originalVerses) return;
@@ -378,7 +405,7 @@ const HomePage = () => {
       </Dialog>
 
       {USE_PLAN && (
-        <PlanWizard open={plan.open} reason={plan.reason} onClose={() => setPlan({ open: false, reason: 'manual' })}
+        <PlanWizard open={plan.open} reason={plan.reason} onClose={() => { if (plan.reason === 'turnDone' && mode === 'turnBasedReview') rememberDonePrompt(); setPlan({ open: false, reason: 'manual' }); }}
           onStart={handleStartPlan} originalVerses={originalVerses} settings={settings} />
       )}
 
