@@ -5,10 +5,14 @@ import App from './App';
 import * as serviceWorkerRegistration from './serviceWorkerRegistration';
 import reportWebVitals from './reportWebVitals';
 import { applySafeArea, loadSafeArea } from './utils/safeArea';
+import { handleInAppBrowser } from './utils/inAppBrowser';
 import { syncOnStart } from './api/syncApi';
 import { ThemeProvider, CssBaseline, GlobalStyles } from '@mui/material';
 import { IS_LAMP, LAMP_LOOK } from './edition';
 import { lampTheme, lampBaseTheme } from './lampTheme';
+
+// 카톡 안 브라우저로 열렸으면 크롬으로 넘기거나(안드로이드) Safari 안내(아이폰)
+handleInAppBrowser();
 
 // 화면 그리기 전에 사용자가 고른 위/아래 여백을 먼저 적용
 applySafeArea(loadSafeArea());
